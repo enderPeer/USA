@@ -159,6 +159,12 @@ void AShooterNPC::OnSemiWeaponRefire()
 	}
 }
 
+bool AShooterNPC::TryConsumeMana(float Amount)
+{
+	// NPCs don't use mana
+	return true;
+}
+
 void AShooterNPC::Die()
 {
 	// ignore if already dead

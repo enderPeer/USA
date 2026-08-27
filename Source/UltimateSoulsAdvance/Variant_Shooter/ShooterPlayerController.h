@@ -9,6 +9,7 @@
 class UInputMappingContext;
 class AShooterCharacter;
 class UShooterBulletCounterUI;
+class UShooterStatusUI;
 
 /**
  *  Simple PlayerController for a first person shooter game
@@ -58,12 +59,25 @@ protected:
 	UPROPERTY()
 	TObjectPtr<UShooterBulletCounterUI> BulletCounterUI;
 
+	/** Type of status UI widget to spawn */
+	UPROPERTY(EditAnywhere, Category="Shooter|UI")
+	TSubclassOf<UShooterStatusUI> StatusUIClass;
+
+	/** Pointer to the status UI widget */
+	UPROPERTY()
+	TObjectPtr<UShooterStatusUI> StatusUI;
+
 	/** Team ID for this player */
 	uint8 TeamByte = 0;
 
 	/** Tags that identify each team for PlayerStart selection upon respawning */
 	UPROPERTY(EditAnywhere, Category="Shooter|Team")
 	TArray<FName> TeamTags;
+
+public:
+
+	/** Constructor */
+	AShooterPlayerController();
 
 protected:
 

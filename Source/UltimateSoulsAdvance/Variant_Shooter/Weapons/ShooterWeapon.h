@@ -62,6 +62,10 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Ammo", meta = (ClampMin = 0.1, ClampMax = 10, Units = "s"))
 	float ReloadTime = 2.2f;
 
+	/** Mana consumed from the owner to start a reload */
+	UPROPERTY(EditAnywhere, Category="Ammo", meta = (ClampMin = 0))
+	float ReloadManaCost = 20.0f;
+
 	/** True while the weapon is reloading; firing is blocked */
 	UPROPERTY(VisibleInstanceOnly, Transient, Category="Ammo")
 	bool bIsReloading = false;
@@ -249,4 +253,7 @@ public:
 
 	/** Returns true while the weapon is reloading */
 	bool IsReloading() const { return bIsReloading; }
+
+	/** Returns true while the weapon's trigger is held */
+	bool IsFiring() const { return bIsFiring; }
 };

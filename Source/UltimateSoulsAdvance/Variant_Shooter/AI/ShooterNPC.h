@@ -143,6 +143,9 @@ public:
 	/** Notifies the owner that the weapon cooldown has expired and it's ready to shoot again */
 	virtual void OnSemiWeaponRefire() override;
 
+	/** Consumes mana for reloads. NPCs don't use mana, so this always succeeds */
+	virtual bool TryConsumeMana(float Amount) override;
+
 	//~End IShooterWeaponHolder interface
 
 protected:

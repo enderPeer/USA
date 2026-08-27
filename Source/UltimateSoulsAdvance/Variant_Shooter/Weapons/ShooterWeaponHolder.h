@@ -59,4 +59,7 @@ public:
 
 	/** Notifies the owner that the weapon cooldown has expired and it's ready to shoot again */
 	virtual void OnSemiWeaponRefire() = 0;
+
+	/** Consumes mana from the owner; returns true and deducts when affordable. Weapons call this before reloading */
+	virtual bool TryConsumeMana(float Amount) = 0;
 };

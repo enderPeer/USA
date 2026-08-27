@@ -9,8 +9,15 @@
 #include "GameFramework/PlayerStart.h"
 #include "ShooterCharacter.h"
 #include "ShooterBulletCounterUI.h"
+#include "ShooterStatusUI.h"
 #include "UltimateSoulsAdvance.h"
 #include "Widgets/Input/SVirtualJoystick.h"
+
+AShooterPlayerController::AShooterPlayerController()
+{
+	// the status UI builds its own widget tree, so the native class works without a Blueprint subclass
+	StatusUIClass = UShooterStatusUI::StaticClass();
+}
 
 void AShooterPlayerController::BeginPlay()
 {
@@ -69,6 +76,19 @@ void AShooterPlayerController::SetupInputComponent()
 		} else {
 
 			UE_LOG(LogUltimateSoulsAdvance, Error, TEXT("Could not spawn bullet counter widget."));
+
+		}
+
+		// create the status widget and add it to the screen
+		StatusUI = CreateWidget<UShooterStatusUI>(this, StatusUIClass);
+
+		if (StatusUI)
+		{
+			StatusUI->AddToPlayerScreen(1);
+
+		} else {
+
+			UE_LOG(LogUltimateSoulsAdvance, Error, TEXT("Could not spawn status widget."));
 
 		}
 	}

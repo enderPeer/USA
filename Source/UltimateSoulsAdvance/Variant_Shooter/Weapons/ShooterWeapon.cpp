@@ -190,6 +190,15 @@ void AShooterWeapon::Fire()
 	if (CurrentBullets <= 0)
 	{
 		StartReload();
+
+		// a refused reload (not enough mana) must not stall the trigger:
+		// keep retrying at the refire rate until mana regen unblocks it.
+		// Fire's own held-trigger and ammo guards make the retry safe in both fire modes
+		if (!bIsReloading)
+		{
+			GetWorld()->GetTimerManager().SetTimer(RefireTimer, this, &AShooterWeapon::Fire, RefireRate, false);
+		}
+
 		return;
 	}
 
@@ -273,6 +282,13 @@ void AShooterWeapon::StartReload()
 {
 	if (bIsReloading)
 	{
+		return;
+	}
+
+	// reloading costs mana; the owner refuses the reload when it can't afford it
+	if (WeaponOwner && !WeaponOwner->TryConsumeMana(ReloadManaCost))
+	{
+		UE_LOG(LogUltimateSoulsAdvance, Verbose, TEXT("%s: reload refused, not enough mana"), *GetName());
 		return;
 	}
 

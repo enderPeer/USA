@@ -3,18 +3,23 @@
 
 #include "ShooterCharacter.h"
 #include "ShooterWeapon.h"
+#include "Skills/ShooterSkill.h"
+#include "Skills/ShooterSkill_FireTornado.h"
+#include "Skills/ShooterSkill_Meteor.h"
 #include "EnhancedInputComponent.h"
 #include "Components/InputComponent.h"
 #include "Components/PawnNoiseEmitterComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Engine/DamageEvents.h"
 #include "Engine/World.h"
 #include "Camera/CameraComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "TimerManager.h"
 #include "ShooterGameMode.h"
+#include "UltimateSoulsAdvance.h"
 
 AShooterCharacter::AShooterCharacter()
 {
@@ -26,6 +31,13 @@ AShooterCharacter::AShooterCharacter()
 
 	// configure movement
 	GetCharacterMovement()->RotationRate = FRotator(0.0f, 600.0f, 0.0f);
+
+	// set up the skill hotkey slots
+	SkillSlots.Init(nullptr, 9);
+	SkillSlots[0] = AShooterSkill_FireTornado::StaticClass();
+	SkillSlots[1] = AShooterSkill_Meteor::StaticClass();
+
+	SkillActions.Init(nullptr, 9);
 }
 
 void AShooterCharacter::BeginPlay()
@@ -34,6 +46,9 @@ void AShooterCharacter::BeginPlay()
 
 	// reset HP to max
 	CurrentHP = MaxHP;
+
+	// reset mana to max
+	CurrentMana = MaxMana;
 
 	// remember the resting camera FOVs so aiming can return to them
 	DefaultFOV = GetFirstPersonCameraComponent()->FieldOfView;
@@ -47,6 +62,17 @@ void AShooterCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
+	// regenerate mana
+	if (!IsDead())
+	{
+		CurrentMana = FMath::Min(CurrentMana + (ManaRegenRate * DeltaSeconds), MaxMana);
+	}
+
+	TickAimInterp(DeltaSeconds);
+}
+
+void AShooterCharacter::TickAimInterp(float DeltaSeconds)
+{
 	// smoothly interpolate the camera towards the aim or hip FOVs
 	UCameraComponent* Camera = GetFirstPersonCameraComponent();
 
@@ -70,6 +96,9 @@ void AShooterCharacter::EndPlay(EEndPlayReason::Type EndPlayReason)
 
 	// clear the respawn timer
 	GetWorld()->GetTimerManager().ClearTimer(RespawnTimer);
+
+	// abort any cast in progress
+	CancelCast();
 }
 
 void AShooterCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -93,6 +122,15 @@ void AShooterCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
 			EnhancedInputComponent->BindAction(AimAction, ETriggerEvent::Started, this, &AShooterCharacter::DoStartAiming);
 			EnhancedInputComponent->BindAction(AimAction, ETriggerEvent::Completed, this, &AShooterCharacter::DoStopAiming);
 		}
+
+		// Skill casting
+		for (int32 SlotIndex = 0; SlotIndex < SkillActions.Num(); ++SlotIndex)
+		{
+			if (SkillActions[SlotIndex])
+			{
+				EnhancedInputComponent->BindAction(SkillActions[SlotIndex], ETriggerEvent::Started, this, &AShooterCharacter::DoCastSkill, SlotIndex);
+			}
+		}
 	}
 
 }
@@ -105,8 +143,8 @@ float AShooterCharacter::TakeDamage(float Damage, struct FDamageEvent const& Dam
 		return 0.0f;
 	}
 
-	// Reduce HP
-	CurrentHP -= Damage;
+	// Reduce HP, never below zero
+	CurrentHP = FMath::Max(CurrentHP - Damage, 0.0f);
 
 	// Have we depleted HP?
 	if (CurrentHP <= 0.0f)
@@ -161,8 +199,8 @@ void AShooterCharacter::DoJumpEnd()
 
 void AShooterCharacter::DoStartFiring()
 {
-	// fire the current weapon
-	if (CurrentWeapon && !IsDead())
+	// fire the current weapon, unless a cast is in progress
+	if (CurrentWeapon && !IsDead() && !bIsCasting)
 	{
 		CurrentWeapon->StartFiring();
 	}
@@ -170,6 +208,9 @@ void AShooterCharacter::DoStartFiring()
 
 void AShooterCharacter::DoStopFiring()
 {
+	// the trigger is no longer held, so a cast in progress must not resume fire
+	bResumeFiringAfterCast = false;
+
 	// stop firing the current weapon
 	if (CurrentWeapon && !IsDead())
 	{
@@ -220,6 +261,69 @@ void AShooterCharacter::DoStopAiming()
 	bIsAiming = false;
 }
 
+void AShooterCharacter::DoCastSkill(int32 SlotIndex)
+{
+	// only one cast at a time
+	if (IsDead() || bIsCasting)
+	{
+		return;
+	}
+
+	// ensure the slot has a skill assigned
+	if (!SkillSlots.IsValidIndex(SlotIndex) || !SkillSlots[SlotIndex])
+	{
+		UE_LOG(LogUltimateSoulsAdvance, Log, TEXT("%s: skill slot %d is empty"), *GetName(), SlotIndex);
+		return;
+	}
+
+	const AShooterSkill* SkillCDO = SkillSlots[SlotIndex]->GetDefaultObject<AShooterSkill>();
+
+	// affordability is checked up front, but the mana is only spent when the cast completes
+	if (CurrentMana < SkillCDO->ManaCost)
+	{
+		LastManaDeniedTime = GetWorld()->GetTimeSeconds();
+
+		UE_LOG(LogUltimateSoulsAdvance, Log, TEXT("%s: not enough mana to cast %s"), *GetName(), *SkillCDO->SkillName.ToString());
+		return;
+	}
+
+	// casting interrupts firing; remember a held trigger so finishing the cast can resume it
+	bResumeFiringAfterCast = CurrentWeapon && CurrentWeapon->IsFiring();
+
+	if (CurrentWeapon)
+	{
+		CurrentWeapon->StopFiring();
+	}
+
+	// raise the casting state and play the cast animation on the arms
+	bIsCasting = true;
+	CastingSlotIndex = SlotIndex;
+	CurrentCastTime = FMath::Max(SkillCDO->CastTime, 0.1f);
+
+	PlayArmsAnimation(SkillCDO->CastAnim, CurrentCastTime);
+
+	// schedule the cast completion
+	GetWorld()->GetTimerManager().SetTimer(CastTimer, this, &AShooterCharacter::FinishCasting, CurrentCastTime, false);
+
+	UE_LOG(LogUltimateSoulsAdvance, Log, TEXT("%s: casting %s for %.1fs"), *GetName(), *SkillCDO->SkillName.ToString(), CurrentCastTime);
+}
+
+void AShooterCharacter::CastSkill(int32 Slot)
+{
+	// console slots are 1-based to match the hotkeys
+	DoCastSkill(Slot - 1);
+}
+
+void AShooterCharacter::DebugDamageSelf(float Amount)
+{
+	TakeDamage(Amount, FDamageEvent(), nullptr, this);
+}
+
+void AShooterCharacter::DebugSetMana(float Value)
+{
+	CurrentMana = FMath::Clamp(Value, 0.0f, MaxMana);
+}
+
 void AShooterCharacter::AttachWeaponMeshes(AShooterWeapon* Weapon)
 {
 	const FAttachmentTransformRules AttachmentRule(EAttachmentRule::SnapToTarget, false);
@@ -247,6 +351,11 @@ void AShooterCharacter::PlayFiringMontage(UAnimMontage* Montage)
 
 void AShooterCharacter::PlayReloadAnimation(UAnimSequenceBase* Anim, float Duration)
 {
+	PlayArmsAnimation(Anim, Duration);
+}
+
+void AShooterCharacter::PlayArmsAnimation(UAnimSequenceBase* Anim, float Duration)
+{
 	if (!Anim)
 	{
 		return;
@@ -254,7 +363,7 @@ void AShooterCharacter::PlayReloadAnimation(UAnimSequenceBase* Anim, float Durat
 
 	if (UAnimInstance* AnimInstance = GetFirstPersonMesh()->GetAnimInstance())
 	{
-		// scale the animation so it covers the whole reload duration
+		// scale the animation so it covers the whole duration
 		const float AnimLength = Anim->GetPlayLength();
 		const float PlayRate = (Duration > 0.0f && AnimLength > 0.0f) ? AnimLength / Duration : 1.0f;
 
@@ -362,6 +471,20 @@ void AShooterCharacter::OnSemiWeaponRefire()
 	// unused
 }
 
+bool AShooterCharacter::TryConsumeMana(float Amount)
+{
+	if (CurrentMana >= Amount)
+	{
+		CurrentMana -= Amount;
+		return true;
+	}
+
+	// stamp the refusal so the HUD can flash the mana bar
+	LastManaDeniedTime = GetWorld()->GetTimeSeconds();
+
+	return false;
+}
+
 AShooterWeapon* AShooterCharacter::FindWeaponOfType(TSubclassOf<AShooterWeapon> WeaponClass) const
 {
 	// check each owned weapon
@@ -382,6 +505,9 @@ void AShooterCharacter::Die()
 {
 	// drop out of aiming
 	bIsAiming = false;
+
+	// abort any cast in progress
+	CancelCast();
 
 	// deactivate the weapon
 	if (IsValid(CurrentWeapon))
@@ -424,6 +550,75 @@ void AShooterCharacter::OnRespawn()
 	Destroy();
 }
 
+void AShooterCharacter::FinishCasting()
+{
+	// lower the casting state
+	bIsCasting = false;
+
+	const int32 SlotIndex = CastingSlotIndex;
+	CastingSlotIndex = INDEX_NONE;
+
+	// dead characters finish nothing
+	if (IsDead())
+	{
+		return;
+	}
+
+	// re-validate the slot; it may have been edited mid-cast
+	if (!SkillSlots.IsValidIndex(SlotIndex) || !SkillSlots[SlotIndex])
+	{
+		return;
+	}
+
+	const AShooterSkill* SkillCDO = SkillSlots[SlotIndex]->GetDefaultObject<AShooterSkill>();
+
+	// mana is spent at cast completion; a reload may have drained it mid-cast
+	if (!TryConsumeMana(SkillCDO->ManaCost))
+	{
+		UE_LOG(LogUltimateSoulsAdvance, Log, TEXT("%s: %s fizzles, not enough mana"), *GetName(), *SkillCDO->SkillName.ToString());
+	}
+	else
+	{
+		// spawn the skill actor
+		const FTransform SpawnTM = SkillCDO->ComputeSpawnTransform(this);
+
+		FActorSpawnParameters SpawnParams;
+		SpawnParams.Owner = this;
+		SpawnParams.Instigator = this;
+		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+		GetWorld()->SpawnActor<AShooterSkill>(SkillSlots[SlotIndex], SpawnTM, SpawnParams);
+
+		UE_LOG(LogUltimateSoulsAdvance, Log, TEXT("%s: cast %s"), *GetName(), *SkillCDO->SkillName.ToString());
+	}
+
+	// resume fire for a trigger held across the cast
+	if (bResumeFiringAfterCast && CurrentWeapon)
+	{
+		CurrentWeapon->StartFiring();
+	}
+
+	bResumeFiringAfterCast = false;
+}
+
+void AShooterCharacter::CancelCast()
+{
+	GetWorld()->GetTimerManager().ClearTimer(CastTimer);
+
+	// stop the cast animation on the arms
+	if (bIsCasting)
+	{
+		if (UAnimInstance* AnimInstance = GetFirstPersonMesh()->GetAnimInstance())
+		{
+			AnimInstance->Montage_Stop(0.1f);
+		}
+	}
+
+	bIsCasting = false;
+	CastingSlotIndex = INDEX_NONE;
+	bResumeFiringAfterCast = false;
+}
+
 bool AShooterCharacter::IsDead() const
 {
 	// the character is dead if their current HP drops to zero
@@ -433,4 +628,50 @@ bool AShooterCharacter::IsDead() const
 void AShooterCharacter::SetTeam(uint8 Team)
 {
 	TeamByte = Team;
+}
+
+float AShooterCharacter::GetHealthPercent() const
+{
+	return (MaxHP > 0.0f) ? FMath::Clamp(CurrentHP / MaxHP, 0.0f, 1.0f) : 0.0f;
+}
+
+float AShooterCharacter::GetManaPercent() const
+{
+	return (MaxMana > 0.0f) ? FMath::Clamp(CurrentMana / MaxMana, 0.0f, 1.0f) : 0.0f;
+}
+
+float AShooterCharacter::GetCastProgress() const
+{
+	if (!bIsCasting || CurrentCastTime <= 0.0f)
+	{
+		return 0.0f;
+	}
+
+	return FMath::Clamp(GetWorldTimerManager().GetTimerElapsed(CastTimer) / CurrentCastTime, 0.0f, 1.0f);
+}
+
+FText AShooterCharacter::GetCastingSkillName() const
+{
+	if (bIsCasting && SkillSlots.IsValidIndex(CastingSlotIndex) && SkillSlots[CastingSlotIndex])
+	{
+		return SkillSlots[CastingSlotIndex]->GetDefaultObject<AShooterSkill>()->SkillName;
+	}
+
+	return FText::GetEmpty();
+}
+
+TSubclassOf<AShooterSkill> AShooterCharacter::GetSkillInSlot(int32 Index) const
+{
+	return SkillSlots.IsValidIndex(Index) ? SkillSlots[Index] : nullptr;
+}
+
+float AShooterCharacter::GetTimeSinceManaDenied() const
+{
+	// a negative stamp means no mana spend was ever refused
+	if (LastManaDeniedTime < 0.0f)
+	{
+		return BIG_NUMBER;
+	}
+
+	return GetWorld()->GetTimeSeconds() - LastManaDeniedTime;
 }

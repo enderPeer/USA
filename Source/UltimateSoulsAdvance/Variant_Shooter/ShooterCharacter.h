@@ -7,6 +7,7 @@
 #include "ShooterWeaponHolder.h"
 #include "ShooterCharacter.generated.h"
 
+class AShooterSkill;
 class AShooterWeapon;
 class UInputAction;
 class UInputComponent;
@@ -42,6 +43,10 @@ protected:
 	/** Aim down sights input action */
 	UPROPERTY(EditAnywhere, Category ="Input")
 	UInputAction* AimAction;
+
+	/** Input actions that trigger each skill slot */
+	UPROPERTY(EditAnywhere, Category ="Input")
+	TArray<UInputAction*> SkillActions;
 
 	/** Name of the first person mesh weapon socket */
 	UPROPERTY(EditAnywhere, Category ="Weapons")
@@ -96,10 +101,45 @@ protected:
 
 	/** Max HP this character can have */
 	UPROPERTY(EditAnywhere, Category="Health")
-	float MaxHP = 500.0f;
+	float MaxHP = 100.0f;
 
 	/** Current HP remaining to this character */
 	float CurrentHP = 0.0f;
+
+	/** Max mana this character can have */
+	UPROPERTY(EditAnywhere, Category="Mana", meta = (ClampMin = 1))
+	float MaxMana = 100.0f;
+
+	/** Current mana remaining to this character */
+	UPROPERTY(VisibleInstanceOnly, Transient, Category="Mana")
+	float CurrentMana = 0.0f;
+
+	/** Mana points regenerated per second */
+	UPROPERTY(EditAnywhere, Category="Mana", meta = (ClampMin = 0))
+	float ManaRegenRate = 8.0f;
+
+	/** World time of the last refused mana spend, for HUD feedback */
+	float LastManaDeniedTime = -BIG_NUMBER;
+
+	/** Skill classes assigned to the hotkey slots */
+	UPROPERTY(EditAnywhere, Category="Skills")
+	TArray<TSubclassOf<AShooterSkill>> SkillSlots;
+
+	/** True while the character is casting a skill */
+	UPROPERTY(VisibleInstanceOnly, Transient, Category="Skills")
+	bool bIsCasting = false;
+
+	/** Skill slot currently being cast */
+	int32 CastingSlotIndex = INDEX_NONE;
+
+	/** Duration of the cast currently in progress */
+	float CurrentCastTime = 0.0f;
+
+	/** Timer for completing a skill cast */
+	FTimerHandle CastTimer;
+
+	/** True when casting interrupted a held trigger, so finishing the cast can resume fire */
+	bool bResumeFiringAfterCast = false;
 
 	/** Team ID for this character*/
 	UPROPERTY(EditAnywhere, Category="Team")
@@ -150,7 +190,7 @@ protected:
 
 public:
 
-	/** Interpolates the aim down sights zoom */
+	/** Regenerates mana and interpolates the aim down sights zoom */
 	virtual void Tick(float DeltaSeconds) override;
 
 	/** Handle incoming damage */
@@ -194,6 +234,22 @@ public:
 	UFUNCTION(BlueprintPure, Category="Aim")
 	bool IsAiming() const { return bIsAiming; }
 
+	/** Handles skill cast input for the given skill slot */
+	UFUNCTION(BlueprintCallable, Category="Input")
+	void DoCastSkill(int32 SlotIndex);
+
+	/** Console hook: casts the skill in the given 1-based slot */
+	UFUNCTION(Exec)
+	void CastSkill(int32 Slot);
+
+	/** Console hook: applies direct damage to this character */
+	UFUNCTION(Exec)
+	void DebugDamageSelf(float Amount);
+
+	/** Console hook: sets the current mana pool */
+	UFUNCTION(Exec)
+	void DebugSetMana(float Value);
+
 public:
 
 	//~Begin IShooterWeaponHolder interface
@@ -231,6 +287,9 @@ public:
 	/** Notifies the owner that the weapon cooldown has expired and it's ready to shoot again */
 	virtual void OnSemiWeaponRefire() override;
 
+	/** Consumes mana when affordable; returns true and deducts on success */
+	virtual bool TryConsumeMana(float Amount) override;
+
 	//~End IShooterWeaponHolder interface
 
 protected:
@@ -248,6 +307,12 @@ protected:
 	/** Called from the respawn timer to destroy this character and force the PC to respawn */
 	void OnRespawn();
 
+	/** Called from the cast timer to spend the mana and spawn the skill */
+	void FinishCasting();
+
+	/** Aborts the cast in progress, if any */
+	void CancelCast();
+
 public:
 
 	/** Returns true if the character is dead */
@@ -255,4 +320,55 @@ public:
 
 	/** Sets the team ID for this character */
 	void SetTeam(uint8 Team);
+
+	/** Returns this character's health as a 0-1 fraction */
+	UFUNCTION(BlueprintPure, Category="Health")
+	float GetHealthPercent() const;
+
+	/** Returns this character's current HP */
+	UFUNCTION(BlueprintPure, Category="Health")
+	float GetCurrentHealth() const { return CurrentHP; }
+
+	/** Returns this character's max HP */
+	UFUNCTION(BlueprintPure, Category="Health")
+	float GetMaxHealth() const { return MaxHP; }
+
+	/** Returns this character's mana as a 0-1 fraction */
+	UFUNCTION(BlueprintPure, Category="Mana")
+	float GetManaPercent() const;
+
+	/** Returns this character's current mana */
+	UFUNCTION(BlueprintPure, Category="Mana")
+	float GetCurrentMana() const { return CurrentMana; }
+
+	/** Returns this character's max mana */
+	UFUNCTION(BlueprintPure, Category="Mana")
+	float GetMaxMana() const { return MaxMana; }
+
+	/** Returns true while the character is casting a skill */
+	UFUNCTION(BlueprintPure, Category="Skills")
+	bool IsCastingSkill() const { return bIsCasting; }
+
+	/** Returns the progress of the cast in progress as a 0-1 fraction, or 0 when not casting */
+	float GetCastProgress() const;
+
+	/** Returns the display name of the skill being cast, or an empty text when not casting */
+	FText GetCastingSkillName() const;
+
+	/** Returns the number of skill slots on this character */
+	int32 GetNumSkillSlots() const { return SkillSlots.Num(); }
+
+	/** Returns the skill class in the given slot, or null if the slot is empty or out of range */
+	TSubclassOf<AShooterSkill> GetSkillInSlot(int32 Index) const;
+
+	/** Returns seconds of world time since a mana spend was last refused, or BIG_NUMBER if never */
+	float GetTimeSinceManaDenied() const;
+
+private:
+
+	/** Interpolates the camera towards the aim or hip FOVs */
+	void TickAimInterp(float DeltaSeconds);
+
+	/** Plays an animation on the first person arms, scaled to last Duration seconds */
+	void PlayArmsAnimation(UAnimSequenceBase* Anim, float Duration);
 };
