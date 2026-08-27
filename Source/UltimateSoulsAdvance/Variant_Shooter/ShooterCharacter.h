@@ -39,6 +39,10 @@ protected:
 	UPROPERTY(EditAnywhere, Category ="Input")
 	UInputAction* SwitchWeaponAction;
 
+	/** Aim down sights input action */
+	UPROPERTY(EditAnywhere, Category ="Input")
+	UInputAction* AimAction;
+
 	/** Name of the first person mesh weapon socket */
 	UPROPERTY(EditAnywhere, Category ="Weapons")
 	FName FirstPersonWeaponSocket = FName("HandGrip_R");
@@ -50,6 +54,45 @@ protected:
 	/** Max distance to use for aim traces */
 	UPROPERTY(EditAnywhere, Category ="Aim", meta = (ClampMin = 0, ClampMax = 100000, Units = "cm"))
 	float MaxAimDistance = 10000.0f;
+
+	/** Camera field of view while aiming down sights */
+	UPROPERTY(EditAnywhere, Category ="Aim", meta = (ClampMin = 5, ClampMax = 170, Units = "deg"))
+	float AimFOV = 55.0f;
+
+	/** First person mesh field of view while aiming down sights */
+	UPROPERTY(EditAnywhere, Category ="Aim", meta = (ClampMin = 5, ClampMax = 170, Units = "deg"))
+	float AimFirstPersonFOV = 50.0f;
+
+	/** Interpolation speed for the aim zoom in and out */
+	UPROPERTY(EditAnywhere, Category ="Aim", meta = (ClampMin = 0.1, ClampMax = 50))
+	float AimInterpSpeed = 12.0f;
+
+	/** Look sensitivity scale applied while aiming down sights */
+	UPROPERTY(EditAnywhere, Category ="Aim", meta = (ClampMin = 0.05, ClampMax = 1))
+	float AimLookScale = 0.55f;
+
+	/** Weapon spread scale applied while aiming down sights */
+	UPROPERTY(EditAnywhere, Category ="Aim", meta = (ClampMin = 0, ClampMax = 1))
+	float AimSpreadScale = 0.2f;
+
+	/** Random horizontal kick per shot, as a fraction of the weapon's recoil. Zero disables the jitter */
+	UPROPERTY(EditAnywhere, Category ="Aim", meta = (ClampMin = 0, ClampMax = 1))
+	float RecoilYawJitterScale = 0.3f;
+
+	/** True while the character is aiming down sights */
+	UPROPERTY(VisibleInstanceOnly, Transient, Category ="Aim")
+	bool bIsAiming = false;
+
+	/** Camera field of view to return to when not aiming */
+	float DefaultFOV = 90.0f;
+
+	/** First person mesh field of view to return to when not aiming */
+	float DefaultFirstPersonFOV = 70.0f;
+
+	/** Montage slot used when playing reload animations as dynamic montages.
+	 *  ABP_FP_Weapon routes montages through its "Arms" slot. */
+	UPROPERTY(EditAnywhere, Category ="Animation")
+	FName ReloadAnimSlot = FName("Arms");
 
 	/** Max HP this character can have */
 	UPROPERTY(EditAnywhere, Category="Health")
@@ -107,6 +150,9 @@ protected:
 
 public:
 
+	/** Interpolates the aim down sights zoom */
+	virtual void Tick(float DeltaSeconds) override;
+
 	/** Handle incoming damage */
 	virtual float TakeDamage(float Damage, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 
@@ -136,6 +182,18 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Input")
 	void DoSwitchWeapon();
 
+	/** Handles start aiming down sights input */
+	UFUNCTION(BlueprintCallable, Category="Input")
+	void DoStartAiming();
+
+	/** Handles stop aiming down sights input */
+	UFUNCTION(BlueprintCallable, Category="Input")
+	void DoStopAiming();
+
+	/** Returns true while the character is aiming down sights */
+	UFUNCTION(BlueprintPure, Category="Aim")
+	bool IsAiming() const { return bIsAiming; }
+
 public:
 
 	//~Begin IShooterWeaponHolder interface
@@ -145,6 +203,12 @@ public:
 
 	/** Plays the firing montage for the weapon */
 	virtual void PlayFiringMontage(UAnimMontage* Montage) override;
+
+	/** Plays a reload animation on the first person arms */
+	virtual void PlayReloadAnimation(UAnimSequenceBase* Anim, float Duration) override;
+
+	/** Returns the weapon spread scale, reduced while aiming down sights */
+	virtual float GetAimVarianceScale() const override;
 
 	/** Applies weapon recoil to the owner */
 	virtual void AddWeaponRecoil(float Recoil) override;

@@ -11,11 +11,16 @@
 #include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
 #include "Camera/CameraComponent.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
 #include "TimerManager.h"
 #include "ShooterGameMode.h"
 
 AShooterCharacter::AShooterCharacter()
 {
+	// tick to interpolate the aim down sights zoom
+	PrimaryActorTick.bCanEverTick = true;
+
 	// create the noise emitter component
 	PawnNoiseEmitter = CreateDefaultSubobject<UPawnNoiseEmitterComponent>(TEXT("Pawn Noise Emitter"));
 
@@ -30,8 +35,33 @@ void AShooterCharacter::BeginPlay()
 	// reset HP to max
 	CurrentHP = MaxHP;
 
+	// remember the resting camera FOVs so aiming can return to them
+	DefaultFOV = GetFirstPersonCameraComponent()->FieldOfView;
+	DefaultFirstPersonFOV = GetFirstPersonCameraComponent()->FirstPersonFieldOfView;
+
 	// update the HUD
 	OnDamaged.Broadcast(1.0f);
+}
+
+void AShooterCharacter::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	// smoothly interpolate the camera towards the aim or hip FOVs
+	UCameraComponent* Camera = GetFirstPersonCameraComponent();
+
+	const float TargetFOV = bIsAiming ? AimFOV : DefaultFOV;
+	const float TargetFirstPersonFOV = bIsAiming ? AimFirstPersonFOV : DefaultFirstPersonFOV;
+
+	// leave the camera alone once it has settled at the hip FOV,
+	// so other systems can drive FOV without being fought every frame
+	if (!bIsAiming && FMath::IsNearlyEqual(Camera->FieldOfView, TargetFOV, 0.05f) && FMath::IsNearlyEqual(Camera->FirstPersonFieldOfView, TargetFirstPersonFOV, 0.05f))
+	{
+		return;
+	}
+
+	Camera->SetFieldOfView(FMath::FInterpTo(Camera->FieldOfView, TargetFOV, DeltaSeconds, AimInterpSpeed));
+	Camera->FirstPersonFieldOfView = FMath::FInterpTo(Camera->FirstPersonFieldOfView, TargetFirstPersonFOV, DeltaSeconds, AimInterpSpeed);
 }
 
 void AShooterCharacter::EndPlay(EEndPlayReason::Type EndPlayReason)
@@ -56,6 +86,13 @@ void AShooterCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
 
 		// Switch weapon
 		EnhancedInputComponent->BindAction(SwitchWeaponAction, ETriggerEvent::Triggered, this, &AShooterCharacter::DoSwitchWeapon);
+
+		// Aiming down sights
+		if (AimAction)
+		{
+			EnhancedInputComponent->BindAction(AimAction, ETriggerEvent::Started, this, &AShooterCharacter::DoStartAiming);
+			EnhancedInputComponent->BindAction(AimAction, ETriggerEvent::Completed, this, &AShooterCharacter::DoStopAiming);
+		}
 	}
 
 }
@@ -88,7 +125,10 @@ void AShooterCharacter::DoAim(float Yaw, float Pitch)
 	// only route inputs if the character is not dead
 	if (!IsDead())
 	{
-		Super::DoAim(Yaw, Pitch);
+		// lower the look sensitivity while aiming down sights
+		const float LookScale = bIsAiming ? AimLookScale : 1.0f;
+
+		Super::DoAim(Yaw * LookScale, Pitch * LookScale);
 	}
 }
 
@@ -167,6 +207,19 @@ void AShooterCharacter::DoSwitchWeapon()
 	}
 }
 
+void AShooterCharacter::DoStartAiming()
+{
+	if (!IsDead())
+	{
+		bIsAiming = true;
+	}
+}
+
+void AShooterCharacter::DoStopAiming()
+{
+	bIsAiming = false;
+}
+
 void AShooterCharacter::AttachWeaponMeshes(AShooterWeapon* Weapon)
 {
 	const FAttachmentTransformRules AttachmentRule(EAttachmentRule::SnapToTarget, false);
@@ -182,13 +235,55 @@ void AShooterCharacter::AttachWeaponMeshes(AShooterWeapon* Weapon)
 
 void AShooterCharacter::PlayFiringMontage(UAnimMontage* Montage)
 {
-	// stub
+	// play the montage on the first person arms
+	if (Montage)
+	{
+		if (UAnimInstance* AnimInstance = GetFirstPersonMesh()->GetAnimInstance())
+		{
+			AnimInstance->Montage_Play(Montage);
+		}
+	}
+}
+
+void AShooterCharacter::PlayReloadAnimation(UAnimSequenceBase* Anim, float Duration)
+{
+	if (!Anim)
+	{
+		return;
+	}
+
+	if (UAnimInstance* AnimInstance = GetFirstPersonMesh()->GetAnimInstance())
+	{
+		// scale the animation so it covers the whole reload duration
+		const float AnimLength = Anim->GetPlayLength();
+		const float PlayRate = (Duration > 0.0f && AnimLength > 0.0f) ? AnimLength / Duration : 1.0f;
+
+		if (UAnimMontage* Montage = Cast<UAnimMontage>(Anim))
+		{
+			AnimInstance->Montage_Play(Montage, PlayRate);
+		}
+		else
+		{
+			AnimInstance->PlaySlotAnimationAsDynamicMontage(Anim, ReloadAnimSlot, 0.1f, 0.1f, PlayRate);
+		}
+	}
+}
+
+float AShooterCharacter::GetAimVarianceScale() const
+{
+	// tighter spread while aiming down sights
+	return bIsAiming ? AimSpreadScale : 1.0f;
 }
 
 void AShooterCharacter::AddWeaponRecoil(float Recoil)
 {
-	// apply the recoil as pitch input
+	// apply the recoil as pitch input, with a slight random horizontal jitter for feel
 	AddControllerPitchInput(Recoil);
+
+	if (RecoilYawJitterScale > 0.0f)
+	{
+		AddControllerYawInput(Recoil * FMath::RandRange(-RecoilYawJitterScale, RecoilYawJitterScale));
+	}
 }
 
 void AShooterCharacter::UpdateWeaponHUD(int32 CurrentAmmo, int32 MagazineSize)
@@ -285,6 +380,9 @@ AShooterWeapon* AShooterCharacter::FindWeaponOfType(TSubclassOf<AShooterWeapon> 
 
 void AShooterCharacter::Die()
 {
+	// drop out of aiming
+	bIsAiming = false;
+
 	// deactivate the weapon
 	if (IsValid(CurrentWeapon))
 	{

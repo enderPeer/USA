@@ -13,6 +13,10 @@ class AShooterProjectile;
 class USkeletalMeshComponent;
 class UAnimMontage;
 class UAnimInstance;
+class UAnimSequenceBase;
+class USoundBase;
+class UPointLightComponent;
+class UCameraShakeBase;
 
 /**
  *  Base class for a simple first person shooter weapon
@@ -33,6 +37,10 @@ class ULTIMATESOULSADVANCE_API AShooterWeapon : public AActor
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
 	USkeletalMeshComponent* ThirdPersonMesh;
 
+	/** Short-lived light flash at the muzzle when firing */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
+	UPointLightComponent* MuzzleFlashLight;
+
 protected:
 
 	/** Cast pointer to the weapon owner */
@@ -43,12 +51,58 @@ protected:
 	TSubclassOf<AShooterProjectile> ProjectileClass;
 
 	/** Number of bullets in a magazine */
-	UPROPERTY(EditAnywhere, Category="Ammo", meta = (ClampMin = 0, ClampMax = 100))
+	UPROPERTY(EditAnywhere, Category="Ammo", meta = (ClampMin = 1, ClampMax = 100))
 	int32 MagazineSize = 10;
 
 	/** Number of bullets in the current magazine */
+	UPROPERTY(VisibleInstanceOnly, Transient, Category="Ammo")
 	int32 CurrentBullets = 0;
-	
+
+	/** Time it takes to reload when the magazine empties */
+	UPROPERTY(EditAnywhere, Category="Ammo", meta = (ClampMin = 0.1, ClampMax = 10, Units = "s"))
+	float ReloadTime = 2.2f;
+
+	/** True while the weapon is reloading; firing is blocked */
+	UPROPERTY(VisibleInstanceOnly, Transient, Category="Ammo")
+	bool bIsReloading = false;
+
+	/** Timer for finishing a reload */
+	FTimerHandle ReloadTimer;
+
+	/** Animation to play on the owner's first person arms while reloading.
+	 *  A montage plays directly; a plain sequence plays as a dynamic slot montage.
+	 *  When unset, the weapon does a procedural reload dip instead. */
+	UPROPERTY(EditAnywhere, Category="Animation")
+	UAnimSequenceBase* ReloadAnim;
+
+	/** If true, the weapon is animating a procedural reload dip (no ReloadAnim set) */
+	bool bProceduralReloadDip = false;
+
+	/** Seconds elapsed in the current procedural reload dip */
+	float ReloadDipElapsed = 0.0f;
+
+	/** First person mesh relative rotation to restore after the procedural dip */
+	FRotator BaseFirstPersonMeshRotation = FRotator::ZeroRotator;
+
+	/** Sound played at the muzzle for each shot */
+	UPROPERTY(EditAnywhere, Category="Feedback")
+	USoundBase* FiringSound;
+
+	/** Camera shake applied to player owners for each shot */
+	UPROPERTY(EditAnywhere, Category="Feedback")
+	TSubclassOf<UCameraShakeBase> FiringCameraShake;
+
+	/** Peak intensity of the muzzle flash light */
+	UPROPERTY(EditAnywhere, Category="Feedback", meta = (ClampMin = 0))
+	float MuzzleFlashIntensity = 5000.0f;
+
+	/** How long the muzzle flash light stays on per shot */
+	UPROPERTY(EditAnywhere, Category="Feedback", meta = (ClampMin = 0.01, ClampMax = 0.5, Units = "s"))
+	float MuzzleFlashDuration = 0.05f;
+
+	/** Timer for turning off the muzzle flash light */
+	FTimerHandle MuzzleFlashTimer;
+
 	/** Animation montage to play when firing this weapon */
 	UPROPERTY(EditAnywhere, Category="Animation")
 	UAnimMontage* FiringMontage;
@@ -115,12 +169,15 @@ public:
 	AShooterWeapon();
 
 protected:
-	
+
 	/** Gameplay initialization */
 	virtual void BeginPlay() override;
 
 	/** Gameplay Cleanup */
 	virtual void EndPlay(EEndPlayReason::Type EndPlayReason) override;
+
+	/** Drives the procedural reload dip */
+	virtual void Tick(float DeltaSeconds) override;
 
 protected:
 
@@ -153,6 +210,18 @@ protected:
 	/** Fire a projectile towards the target location */
 	virtual void FireProjectile(const FVector& TargetLocation);
 
+	/** Begins reloading: blocks firing, plays the reload animation, schedules the refill */
+	void StartReload();
+
+	/** Called when the reload timer expires: refills the magazine and resumes fire if held */
+	void FinishReload();
+
+	/** Plays per-shot feedback: sound, muzzle flash light, camera shake */
+	void PlayFireFeedback(const FVector& MuzzleLocation);
+
+	/** Turns the muzzle flash light off again */
+	void MuzzleFlashExpired();
+
 	/** Calculates the spawn transform for projectiles shot by this weapon */
 	FTransform CalculateProjectileSpawnTransform(const FVector& TargetLocation) const;
 
@@ -177,4 +246,7 @@ public:
 
 	/** Returns the current bullet count */
 	int32 GetBulletCount() const { return CurrentBullets; }
+
+	/** Returns true while the weapon is reloading */
+	bool IsReloading() const { return bIsReloading; }
 };

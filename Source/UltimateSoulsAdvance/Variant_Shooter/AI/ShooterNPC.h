@@ -116,6 +116,12 @@ public:
 	/** Plays the firing montage for the weapon */
 	virtual void PlayFiringMontage(UAnimMontage* Montage) override;
 
+	/** Plays a reload animation. Unused on NPCs: their reload anims target the first person arms skeleton */
+	virtual void PlayReloadAnimation(UAnimSequenceBase* Anim, float Duration) override;
+
+	/** Returns the weapon spread scale. NPCs always use full variance */
+	virtual float GetAimVarianceScale() const override;
+
 	/** Applies weapon recoil to the owner */
 	virtual void AddWeaponRecoil(float Recoil) override;
 

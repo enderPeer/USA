@@ -70,6 +70,17 @@ void AShooterNPC::PlayFiringMontage(UAnimMontage* Montage)
 	// unused
 }
 
+void AShooterNPC::PlayReloadAnimation(UAnimSequenceBase* Anim, float Duration)
+{
+	// unused. Reload anims target the first person arms skeleton, which NPCs don't render
+}
+
+float AShooterNPC::GetAimVarianceScale() const
+{
+	// NPCs always use the weapon's full aim variance
+	return 1.0f;
+}
+
 void AShooterNPC::AddWeaponRecoil(float Recoil)
 {
 	// unused

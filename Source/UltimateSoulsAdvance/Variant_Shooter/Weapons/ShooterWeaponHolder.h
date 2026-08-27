@@ -8,6 +8,7 @@
 
 class AShooterWeapon;
 class UAnimMontage;
+class UAnimSequenceBase;
 
 
 // This class does not need to be modified.
@@ -31,6 +32,12 @@ public:
 
 	/** Plays the firing montage for the weapon */
 	virtual void PlayFiringMontage(UAnimMontage* Montage) = 0;
+
+	/** Plays a reload animation on the owner's first person arms, scaled to last Duration seconds */
+	virtual void PlayReloadAnimation(UAnimSequenceBase* Anim, float Duration) = 0;
+
+	/** Returns a scale for the weapon's aim variance (e.g. reduced while aiming down sights) */
+	virtual float GetAimVarianceScale() const = 0;
 
 	/** Applies weapon recoil to the owner */
 	virtual void AddWeaponRecoil(float Recoil) = 0;
