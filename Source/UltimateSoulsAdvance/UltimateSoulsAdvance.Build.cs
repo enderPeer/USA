@@ -31,6 +31,7 @@ public class UltimateSoulsAdvance : ModuleRules
 			"UltimateSoulsAdvance/Variant_Horror/UI",
 			"UltimateSoulsAdvance/Variant_Shooter",
 			"UltimateSoulsAdvance/Variant_Shooter/AI",
+			"UltimateSoulsAdvance/Variant_Shooter/Enemies",
 			"UltimateSoulsAdvance/Variant_Shooter/Skills",
 			"UltimateSoulsAdvance/Variant_Shooter/UI",
 			"UltimateSoulsAdvance/Variant_Shooter/Weapons"

@@ -10,6 +10,7 @@
 #include "ShooterCharacter.h"
 #include "ShooterBulletCounterUI.h"
 #include "ShooterStatusUI.h"
+#include "TimerManager.h"
 #include "UltimateSoulsAdvance.h"
 #include "Widgets/Input/SVirtualJoystick.h"
 
@@ -22,6 +23,14 @@ AShooterPlayerController::AShooterPlayerController()
 void AShooterPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
+}
+
+void AShooterPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	Super::EndPlay(EndPlayReason);
+
+	// clear the respawn retry timer
+	GetWorldTimerManager().ClearTimer(RespawnRetryTimer);
 }
 
 void AShooterPlayerController::SetupInputComponent()
@@ -138,16 +147,31 @@ void AShooterPlayerController::OnPawnDestroyed(AActor* DestroyedActor)
 			// select a random player start
 			AActor* RandomPlayerStart = ActorList[FMath::RandRange(0, ActorList.Num() - 1)];
 
-			// spawn a character at the player start
+			// spawn a character at the player start, nudging it aside if the start is crowded
 			const FTransform SpawnTransform = RandomPlayerStart->GetActorTransform();
 
-			if (AShooterCharacter* RespawnedCharacter = GetWorld()->SpawnActor<AShooterCharacter>(CharacterClass, SpawnTransform))
+			FActorSpawnParameters SpawnParams;
+			SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+
+			if (AShooterCharacter* RespawnedCharacter = GetWorld()->SpawnActor<AShooterCharacter>(CharacterClass, SpawnTransform, SpawnParams))
 			{
 				// possess the character
 				Possess(RespawnedCharacter);
 			}
+			else
+			{
+				UE_LOG(LogUltimateSoulsAdvance, Error, TEXT("%s: failed to respawn the player character, retrying"), *GetName());
+
+				// try again shortly
+				GetWorldTimerManager().SetTimer(RespawnRetryTimer, this, &AShooterPlayerController::RetryRespawn, 1.0f, false);
+			}
 		}
 	}
+}
+
+void AShooterPlayerController::RetryRespawn()
+{
+	OnPawnDestroyed(nullptr);
 }
 
 void AShooterPlayerController::OnBulletCountUpdated(int32 MagazineSize, int32 Bullets)

@@ -74,6 +74,9 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Shooter|Team")
 	TArray<FName> TeamTags;
 
+	/** Timer to retry a failed respawn */
+	FTimerHandle RespawnRetryTimer;
+
 public:
 
 	/** Constructor */
@@ -84,6 +87,9 @@ protected:
 	/** Gameplay Initialization */
 	virtual void BeginPlay() override;
 
+	/** Gameplay cleanup */
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
 	/** Initialize input bindings */
 	virtual void SetupInputComponent() override;
 
@@ -93,6 +99,9 @@ protected:
 	/** Called if the possessed pawn is destroyed */
 	UFUNCTION()
 	void OnPawnDestroyed(AActor* DestroyedActor);
+
+	/** Called to retry the respawn after a failed spawn attempt */
+	void RetryRespawn();
 
 	/** Called when the bullet count on the possessed pawn is updated */
 	UFUNCTION()
