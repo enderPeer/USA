@@ -1,0 +1,9 @@
+# UE generated — never committed
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+.vs/
+*.sln
+*.slnx
+.vsconfig
