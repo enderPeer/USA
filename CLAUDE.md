@@ -34,6 +34,7 @@ $sw.Stop(); "BUILD exit=$($p.ExitCode) wall=$([int]$sw.Elapsed.TotalSeconds)s"
 - LF + UTF-8 no BOM throughout (`.gitattributes` enforces; `core.autocrlf false`, `core.eol lf` set globally). Never let PowerShell 5.1 `>` redirection write into the repo (UTF-16); use `Set-Content -Encoding utf8` or Git Bash.
 - UE build outputs (`Binaries/`, `Intermediate/`, `Saved/`, `DerivedDataCache/`, `.vs/`, `*.sln*`) are gitignored — never commit them.
 - Backup: bare clone at `C:\Users\Admin\dev-bare\UltimateSoulsAdvance.git`. Refresh it after significant milestones (`git push` from this repo or re-clone).
+- Public remote: `origin` = **https://github.com/enderPeer/USA** (public; master tracking, tags pushed). Credentials via Git Credential Manager (stored after the first-push OAuth). Push milestones to both origin and the dev-bare backup.
 - The retired first-attempt project lives at `C:\Users\Admin\dev\UltimateSoul` (plain template, no MCP). It is dead; do not work there. Delete when the user confirms.
 
 ## Project state
